@@ -1,3 +1,4 @@
+import booth from '../local_host/booth.cjs';
 // Cloudflare Worker + Per-Room Regional Durable Object low-latency server for SkyRally
 // - Aerodynamic badminton physics engine (closed-form exponential drag + gravity ODE, zero stamina/fatigue)
 // - Per-room regional DO + WebRTC P2P signaling relay & seamless fallback
@@ -238,7 +239,7 @@ class Match {
     }
     if (s.ball) this.ball = { ...s.ball };
     this.flight = s.flight ? { ...s.flight, origin: { ...s.flight.origin }, dest: { ...s.flight.dest }, contact: { ...s.flight.contact } } : null;
-    if (this.phase === 'between') this.delay = 1.2;
+    this.votes=[!!s.votes?.[0],!!s.votes?.[1]]; if(this.phase==='between')this.delay=s.delay??1.2;
   }
   resetPoint() {
     this.phase = 'ready';
@@ -262,6 +263,14 @@ class Match {
     this.inputs = [idleInput(), idleInput()];
   }
   command(i, m) {
+    if (this.phase==='between' && this.score.includes(this.series.target) && !this.paused) {
+      if(m.type==='skip' && m.game===this.series.results.length){
+        this.votes[i]=true;
+        if(this.votes.every(Boolean))this.delay=0;
+        return true;
+      }
+      return false;
+    }
     if (this.paused) {
       if (m.type === 'resume') {
         this.resume[i] = true;
@@ -359,8 +368,8 @@ class Match {
       this.server = f.by;
       this.score[f.by]++;
       this.phase = 'between';
-      const gameOver = recordSeries(this.series, this.score);
-      this.delay = gameOver && !completeSeries(this.series) ? 2.5 : 1.55;
+      recordSeries(this.series, this.score);
+      this.votes=[false,false]; this.delay=this.score.includes(this.series.target)?14:1.55;
       return;
     }
     for (let i = 0; i < 2; i++) {
@@ -415,12 +424,12 @@ class Match {
     const f = this.flight;
     return {
       series: this.series,
-      phase: this.phase,
+      phase: this.phase, delay:this.delay, votes:this.votes,
       players: this.players.map((p) => ({
         s: p.s, stamina: r2(p.stamina ?? 100), x: r2(p.x), z: r2(p.z), vx: r2(p.vx), vz: r2(p.vz),
         speed: r2(p.speed), step: r2(p.step), swing: r2(p.swing),
         smash: p.smash, side: p.side, lunge: r2(p.lunge || 0), charge: r2(p.charge || 0), smashCharge: r2(p.smashCharge || 0),
-        contact: p.contact ? { x: r2(p.contact.x), y: r2(p.contact.y), z: r2(p.contact.z) } : null
+        jumpT:p.airborne>0?1-p.airborne/.58:0, contact: p.contact ? { x: r2(p.contact.x), y: r2(p.contact.y), z: r2(p.contact.z) } : null
       })),
       score: this.score,
       server: this.server,
@@ -431,7 +440,7 @@ class Match {
         contact: { x: r3(f.contact.x), y: r3(f.contact.y), z: r3(f.contact.z) },
         k: f.k, g: r2(f.g), vx0: r3(f.vx0), vy0: r3(f.vy0), vz0: r3(f.vz0),
         age: r3(f.age), power: r2(f.power ?? 1),
-        by: f.by, kind: f.kind, duration: r3(f.duration), hit: r3(f.hit)
+        sweet:f.sweet,by: f.by, kind: f.kind, duration: r3(f.duration), hit: r3(f.hit)
       } : null,
       rally: this.rally,
       best: this.best,
@@ -458,18 +467,21 @@ export class MatchRoom {
   broadcastStatus(r) {
     const present = r.seats.map((s) => Boolean(s && s.ws));
     const phase = present.every(Boolean) ? 'paired' : r.seats.some((s) => s && !s.ws) ? 'lost' : 'waiting';
-    const payload = JSON.stringify({ type: 'status', phase });
+    const payload = JSON.stringify({ type: 'status', phase, names:r.seats.map(s=>s?.name||'') });
     for (const s of r.seats) this.sendRaw(s?.ws, payload);
+    booth(r).each(payload);booth(r).count();
     if (phase === 'paired') { this.publish(r); this.ensureLoop(); }
   }
   publish(r) {
     r.lastPub = Date.now();
-    const payload = JSON.stringify({ type: 'state', ...r.game.snapshot() });
+    const state={ type:'state', ...r.game.snapshot() };
+    const payload=JSON.stringify(state);
     for (const s of r.seats) this.sendRaw(s?.ws, payload);
+    booth(r).publish(state);
   }
   freeSeat(r, i) {
-    r.seats[i] = null;
-    if (!r.seats.some(Boolean)) {
+    r.seats[i] = null; booth(r).reset();
+    if (!r.seats.some(Boolean)) { booth(r).close();
       this.rooms.delete(r.code);
       if (this.rooms.size === 0) this.stopLoop();
       return;
@@ -524,7 +536,7 @@ export class MatchRoom {
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     server.accept();
-    let room = null, seatIdx = -1;
+    let room = null, seatIdx = -1, watching=false;
     const fail = (reason) => { this.send(server, { type: 'error', reason }); try { server.close(1000, reason); } catch {} };
     server.addEventListener('message', (evt) => {
       if (typeof evt.data !== 'string' || evt.data.length > 32768) { try { server.close(1009); } catch {} return; }
@@ -535,6 +547,11 @@ export class MatchRoom {
         const code = String(m.code || '');
         if (!/^\d{6}$/.test(code)) return fail('请输入 6 位房间号');
         let r = this.rooms.get(code);
+        if(m.watch===true){
+          if(!r)return fail('房间不存在，请检查房间号');
+          room=r;watching=true;
+          return booth(r).join(server,fail);
+        }
         if (!r) {
           if (m.token) return fail('原房间已关闭，请重新加入');
           if (this.rooms.size >= 64) return fail('服务器已满，请稍后再试');
@@ -552,11 +569,30 @@ export class MatchRoom {
           if (r.seats[1 - i]) r.game.suspend();
         }
         const seat = r.seats[i] || { token: crypto.randomUUID() };
+        if(typeof m.name==='string')seat.name=m.name.replace(/[<>\r\n\t]/g,'').trim().slice(0,12);
         seat.ws = server; seat.expires = 0; r.seats[i] = seat;
         room = r; seatIdx = i;
         this.send(server, { type: 'joined', target: r.game.series.target, bestOf: r.game.series.bestOf, code: r.code, seat: i, token: seat.token, address: null, region: reqRegion, colo: reqColo });
-        this.broadcastStatus(r);
+        this.broadcastStatus(r);booth(r).history(server);
         this.ensureLoop();
+        return;
+      }
+      if(watching){
+        if(m.type==='ping')this.send(server,{type:'pong',t:m.t});
+        if(m.type==='leave'){booth(room).drop(server);server.close();}
+        return;
+      }
+      if(room.seats[seatIdx]?.ws!==server)return;
+      if(m.type==='feed'){
+        if(room.p2p&&seatIdx===0&&m.snapshot){
+          const s=m.snapshot;
+          if(!Array.isArray(s.players)||s.players.length!==2||!Array.isArray(s.score)||!Array.isArray(s.series?.results)||s.series.results.length>3)return;
+          if(s.type!=='state'||!s.ball||!['play','between','ready','end'].includes(s.phase))return;
+          if(!s.players.every(p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.z)))return;
+          if(s.phase==='play'&&(!s.flight?.origin||!s.flight.contact||!s.flight.dest))return;
+          if(s.flight&&(![0,1].includes(s.flight.by)||!Number.isFinite(s.flight.age)))return;
+          booth(room).publish(s);
+        }
         return;
       }
       if (m.type === 'leave') {
@@ -585,7 +621,7 @@ export class MatchRoom {
         return;
       }
       if (!room.seats.every((s) => s && s.ws) || room.p2p) return;
-      if (['pause', 'resume', 'ready', 'again', 'input'].includes(m.type)) {
+      if (['pause', 'resume', 'ready', 'again', 'skip', 'input'].includes(m.type)) {
         const g = room.game, prevShot = g.shot, prevPhase = g.phase;
         const changed = g.command(seatIdx, m);
         if (m.type !== 'input' || changed || g.shot !== prevShot || g.phase !== prevPhase) {
@@ -595,9 +631,11 @@ export class MatchRoom {
       }
     });
     const onClose = () => {
+      if(watching&&room)return booth(room).drop(server);
       if (!room || seatIdx < 0) return;
       const r = room, s = r.seats[seatIdx];
       if (!s || s.ws !== server) return;
+      if(r.p2p&&booth(r).latest)r.game.hydrate(booth(r).latest);
       s.ws = null; s.expires = Date.now() + GRACE_MS; r.p2p = false;
       if (r.seats[1 - seatIdx]) r.game.suspend();
       this.broadcastStatus(r);
@@ -631,7 +669,7 @@ export default {
       return new Response(null, {
         status: 302,
         headers: {
-          Location: '/SkyRally-LAN-Host-v7.zip',
+          Location: '/SkyRally-LAN-Host-v2.0.zip',
           'Cache-Control': 'no-store, no-cache, must-revalidate'
         }
       });

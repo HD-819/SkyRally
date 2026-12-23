@@ -37,3 +37,44 @@ button:focus-visible{outline:2px solid #50f8dd;outline-offset:3px}
 #hud.second .row:nth-child(2){--c:#50f8dd}
 @media(max-width:950px){#actions span{display:none}}
 @media(max-width:690px){#title{display:none}#score{font-size:.8em}#actions{font-size:.83em}#actions #online{padding:0 .7em}}
+#watch{background:#50f8dd16;color:#8dffec;border:1px solid #50f8dd66;margin-top:.6em}
+#crowd,#broadcast,#film{font-size:clamp(12px,1.15vw,19px);font-variant-numeric:tabular-nums}
+#crowd,#liveBadge,#watchBar,#film button{background:#101d33ed;border:1px solid #ffffff32;box-shadow:0 5px 24px #0e172b33;border-radius:14px;padding:.7em 1em}
+#crowd{position:absolute;right:3.4%;top:var(--crowdTop,15%);font-size:.92em;color:#a7fbed}
+#broadcast,#film{position:absolute;inset:0;pointer-events:none}
+#liveBadge{position:absolute;right:3.4%;top:max(5%,env(safe-area-inset-top));text-align:right;line-height:1.75}
+#liveBadge b{color:#ff8975;letter-spacing:.13em;margin-right:.7em}
+#liveInfo{color:#abffed;font-size:.92em}
+#watchBar{position:absolute;bottom:max(4%,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:flex;white-space:nowrap;gap:.4em;padding:.32em}
+#watchBar button,#archive button{padding:.8em;border-radius:10px}
+#cameraMode,#archive button{background:#50f8dd20;color:#83ffea}
+#hud.watching :is(#meters,#chargeBox,#prompt,#help,#touchPad,#timing,#actions,#crowd,#resume,#reset,#streak),#hud.watching.clean :is(#score,#note,#liveBadge,#cameraMode,#exitWatch){display:none!important}
+#hud.watching #score{top:5%}
+#hud.watching.clean #watchBar{opacity:.38}
+#hud.watching #score i{display:none}
+#hud.watching .row span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:8em}
+#hud.filming>:not(#film):not(#lobby){display:none!important}
+#film{z-index:12;background:linear-gradient(#070e1c60,transparent 24%,transparent 62%,#070e1cc9);border-block:6vh solid #080e19}
+#filmTop,#filmBottom{position:absolute;left:4%;right:4%;display:flex;align-items:center;justify-content:space-between;gap:1em;text-shadow:0 2px 8px #081324}
+#filmTop{top:4%;font:italic 900 1em Arial;letter-spacing:.13em}
+#filmTop b{color:#82ffe6;border-left:4px solid;padding-left:.7em}
+#filmBottom{bottom:3.2%}
+#filmTitle{font-size:clamp(15px,1.65vw,30px);font-style:italic;margin-bottom:.25em}
+#filmStats{font-size:.92em;line-height:1.6;color:#e7f8ff}
+#film button{white-space:nowrap;color:#92ffe8;min-height:42px}
+#film button:disabled{color:white}
+#filmProgress{position:absolute;bottom:1.6%;left:4%;width:92%;height:3px;background:#ffffff44}
+#filmProgress div{height:100%;background:#7dffea;transform-origin:left}
+#archive{display:flex;flex-wrap:wrap;justify-content:center;gap:.5em}
+#result #archive button{font-size:.85em;margin:0 0 .65em;width:auto;border:1px solid #50f8dd66}
+#result .dialog{max-height:95dvh;overflow:auto;touch-action:pan-y}
+@media(max-width:820px){#crowd{top:calc(var(--top,2%) + 9em)}#liveBadge{font-size:11px}#filmStats{max-width:52vw}#watchBar button{padding:.82em .58em}}
+#hud #lobby{z-index:30}
+#hud #result{z-index:9}
+#hud #broadcast{z-index:4}
+#hud.watching #note{pointer-events:none}
+#hud.watching #liveBadge{max-width:46vw}
+
+#hud.watching #score{width:min(46vw,16em)}
+#hud.watching .row span{letter-spacing:.04em}
+#hud.watching #note{max-width:94vw;overflow:hidden;text-overflow:ellipsis}

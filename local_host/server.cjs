@@ -1,3 +1,4 @@
+const booth=require('./booth.cjs');
 // SkyRally Local LAN Host Server (Zero Dependencies, Raw TCP_NODELAY RFC6455 WebSocket)
 // Double-click 启动房主服务器.cmd or run: node server.cjs [--open]
 const http = require('node:http');
@@ -71,7 +72,7 @@ class FastSocket {
   close() {
     if (this.readyState === 1) {
       this._sendFrame(0x8, Buffer.alloc(0));
-      this.readyState = 3;
+      this._onClose();
       try { this.socket.end(); } catch {}
     }
   }
@@ -266,6 +267,14 @@ class Match {
   }
   suspend() { if (this.phase === 'end') return; this.paused = true; this.resume = [false, false]; this.inputs = [idleInput(), idleInput()]; }
   command(i, m) {
+    if (this.phase==='between' && this.score.includes(this.series.target) && !this.paused) {
+      if(m.type==='skip' && m.game===this.series.results.length){
+        this.votes[i]=true;
+        if(this.votes.every(Boolean))this.delay=0;
+        return true;
+      }
+      return false;
+    }
     if (this.paused) { if (m.type === 'resume') { this.resume[i] = true; if (this.resume.every(Boolean)) this.paused = false; } return true; }
     if (m.type === 'pause' && this.phase !== 'end') { this.suspend(); return true; }
     if (this.phase === 'end' && m.type === 'again') { this.ready[i] = true; if (this.ready.every(Boolean)) Object.assign(this, new Match(1 - this.first, this.series)); return true; }
@@ -325,8 +334,8 @@ class Match {
     this.ball = sample(f, f.age / f.duration);
     if (f.age >= f.duration) {
       this.players.forEach(finishPoint); this.server = f.by; this.score[f.by]++; this.phase = 'between';
-      const over = recordSeries(this.series, this.score);
-      this.delay = over && !completeSeries(this.series) ? 2.5 : 1.55;
+      recordSeries(this.series, this.score);
+      this.votes=[false,false]; this.delay=this.score.includes(this.series.target)?14:1.55;
       return;
     }
     for (let i = 0; i < 2; i++) {
@@ -362,12 +371,12 @@ class Match {
   snapshot() {
     const f = this.flight;
     return {
-      series: this.series, phase: this.phase,
+      series: this.series, phase: this.phase, delay:this.delay, votes:this.votes,
       players: this.players.map((p) => ({
         s: p.s, stamina: r2(p.stamina ?? 100), x: r3(p.x), z: r3(p.z), vx: r2(p.vx), vz: r2(p.vz),
         speed: r2(p.speed), step: r2(p.step), swing: r2(p.swing), smash: p.smash, side: p.side,
         lunge: r2(p.lunge || 0), charge: r2(p.charge || 0), smashCharge: r2(p.smashCharge || 0),
-        contact: p.contact ? { x: r2(p.contact.x), y: r2(p.contact.y), z: r2(p.contact.z) } : null
+        jumpT:p.airborne>0?1-p.airborne/.58:0, contact: p.contact ? { x: r2(p.contact.x), y: r2(p.contact.y), z: r2(p.contact.z) } : null
       })),
       score: this.score, server: this.server,
       ball: { x: r3(this.ball.x), y: r3(this.ball.y), z: r3(this.ball.z) },
@@ -376,7 +385,7 @@ class Match {
         dest: { x: r3(f.dest.x), y: r3(f.dest.y), z: r3(f.dest.z) },
         contact: { x: r3(f.contact.x), y: r3(f.contact.y), z: r3(f.contact.z) },
         k: f.k, g: r2(f.g), vx0: r3(f.vx0), vy0: r3(f.vy0), vz0: r3(f.vz0),
-        age: r3(f.age), power: r2(f.power ?? 1), by: f.by, kind: f.kind, duration: r3(f.duration), hit: r3(f.hit)
+        age: r3(f.age), power: r2(f.power ?? 1), sweet:f.sweet,by: f.by, kind: f.kind, duration: r3(f.duration), hit: r3(f.hit)
       } : null,
       rally: this.rally, best: this.best, shot: this.shot, paused: this.paused, ready: this.ready, resume: this.resume
     };
@@ -390,8 +399,10 @@ const GRACE_MS = 30000;
 
 function send(ws, obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
 function publish(r) {
-  const payload = JSON.stringify({ type: 'state', ...r.game.snapshot() });
+  const state={ type:'state', ...r.game.snapshot() };
+  const payload=JSON.stringify(state);
   for (const s of r.seats) if (s?.ws?.readyState === 1) s.ws.send(payload);
+  booth(r).publish(state);
 }
 function broadcastStatus(r) {
   const present = r.seats.map((s) => Boolean(s && s.ws));
@@ -399,11 +410,12 @@ function broadcastStatus(r) {
   const names = r.seats.map((s) => (s && s.name) || '');
   const payload = JSON.stringify({ type: 'status', phase, names });
   for (const s of r.seats) if (s?.ws?.readyState === 1) s.ws.send(payload);
+  booth(r).each(payload);booth(r).count();
   if (phase === 'paired') publish(r);
 }
 function freeSeat(r, i) {
-  r.seats[i] = null;
-  if (!r.seats.some(Boolean)) { rooms.delete(r.code); return; }
+  r.seats[i] = null; booth(r).reset();
+  if (!r.seats.some(Boolean)) { booth(r).close(); rooms.delete(r.code); return; }
   r.game = new Match(r.seats[0] ? 0 : 1, r.game.series);
   broadcastStatus(r);
 }
@@ -443,6 +455,11 @@ server.on('upgrade', (req, socket) => {
       const code = String(m.code || '');
       if (!/^\d{6}$/.test(code)) return fail('请输入 6 位房间号');
       let r = rooms.get(code);
+      if(m.watch===true){
+        if(!r)return fail('房间不存在，请检查房间号');
+        ws.room=r;ws.watching=true;
+        return booth(r).join(ws,fail);
+      }
       if (!r) {
         if (m.token) return fail('原房间已关闭，请重新加入');
         r = { code, seats: [null, null], game: new Match(0, { target: m.target, bestOf: m.bestOf }) };
@@ -452,7 +469,7 @@ server.on('upgrade', (req, socket) => {
       for (let k = 0; k < 2; k++) if (r.seats[k] && !r.seats[k].ws && r.seats[k].expires && now > r.seats[k].expires) r.seats[k] = null;
       const i = m.token ? r.seats.findIndex((s) => s && s.token === m.token) : r.seats.indexOf(null);
       if (i < 0) return fail(m.token ? '重连已过期，请重新加入' : '房间已满，请换一个房间号');
-      if (r.seats[i]?.ws) { const prev = r.seats[i].ws; prev.room = null; fail(prev, '此席位已在其他页面恢复'); if (r.seats[1 - i]) r.game.suspend(); }
+      if (r.seats[i]?.ws) { const prev = r.seats[i].ws; prev.room = null; send(prev,{type:'error',reason:'此席位已在其他页面恢复'});prev.close(); if (r.seats[1 - i]) r.game.suspend(); }
       const seat = r.seats[i] || { token: crypto.randomUUID(), name: '' };
       if (typeof m.name === 'string' && m.name.trim()) seat.name = m.name.replace(/[\r\n\t<>]/g, '').trim().slice(0, 12);
       seat.ws = ws; seat.expires = 0; r.seats[i] = seat;
@@ -464,14 +481,15 @@ server.on('upgrade', (req, socket) => {
         code: r.code, seat: i, token: seat.token, region: 'local', names,
         address: ip ? `http://${ip}:${PORT}/` : null
       });
-      broadcastStatus(r);
+      broadcastStatus(r);booth(r).history(ws);
       return;
     }
     const r = ws.room;
+    if(ws.watching){if(m.type==='ping')send(ws,{type:'pong',t:m.t});if(m.type==='leave'){booth(r).drop(ws);ws.close();}return;}
     if (m.type === 'leave') { ws.room = null; freeSeat(r, ws.seatIdx); ws.close(); return; }
     if (m.type === 'ping') { send(ws, m.t !== undefined ? { type: 'pong', t: m.t } : { type: 'pong' }); return; }
     if (!r.seats.every((s) => s && s.ws)) return;
-    if (['pause', 'resume', 'ready', 'again', 'input'].includes(m.type)) {
+    if (['pause', 'resume', 'ready', 'again', 'skip', 'input'].includes(m.type)) {
       const g = r.game, prevShot = g.shot, prevPhase = g.phase;
       const changed = g.command(ws.seatIdx, m);
       if (m.type !== 'input' || changed || g.shot !== prevShot || g.phase !== prevPhase) {
@@ -483,6 +501,7 @@ server.on('upgrade', (req, socket) => {
   ws.onclose = () => {
     clients.delete(ws);
     const r = ws.room;
+    if(ws.watching&&r)return booth(r).drop(ws);
     if (!r || r.seats[ws.seatIdx]?.ws !== ws) return;
     const s = r.seats[ws.seatIdx]; s.ws = null; s.expires = Date.now() + GRACE_MS;
     if (r.seats[1 - ws.seatIdx]) r.game.suspend();
@@ -521,9 +540,9 @@ server.on('error', (err) => {
 server.listen(PORT, '0.0.0.0', () => {
   const ips = getLanIPs();
   console.log('===============================================');
-  console.log('  SkyRally 本地房主服务器 v7 已启动 (0.5-2ms LAN · 最新本体)');
-  console.log('  房主本机打开:  http://127.0.0.1:' + PORT + '/?v=7#online');
-  for (const ip of ips) console.log('  局域网联机地址: http://' + ip + ':' + PORT + '/?v=7#online');
+  console.log('  SkyRally 本地房主服务器 v2.0 已启动 (0.5-2ms LAN · 最新本体)');
+  console.log('  房主本机打开:  http://127.0.0.1:' + PORT + '/?v=2.0#online');
+  for (const ip of ips) console.log('  局域网联机地址: http://' + ip + ':' + PORT + '/?v=2.0#online');
   console.log('===============================================');
   if (PIPE) {
     const ctrl = net.createServer((s) => {
@@ -538,6 +557,6 @@ server.listen(PORT, '0.0.0.0', () => {
     ctrl.listen(PIPE);
   }
   if (process.argv.includes('--open') && process.platform === 'win32') {
-    require('node:child_process').spawn('rundll32.exe', ['url.dll,FileProtocolHandler', `http://127.0.0.1:${PORT}/?v=7#online`], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
+    require('node:child_process').spawn('rundll32.exe', ['url.dll,FileProtocolHandler', `http://127.0.0.1:${PORT}/?v=2.0#online`], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
   }
 });

@@ -1,5 +1,6 @@
 const fs = require('fs'), path = require('path'), z = require('zlib');
-const nm = 'C:\\Users\\HarrizDevis\\.gemini\\antigravity\\scratch\\frontend_backup\\SkyRally_v2\\SkyRally\\node_modules';
+const nm = path.join(__dirname,'node_modules');
+process.chdir(__dirname);
 const esbuild = require(path.join(nm, 'esbuild'));
 const js = esbuild.buildSync({
   entryPoints: ['source/play.js'],
@@ -34,3 +35,5 @@ html = html.replace('</body>', () =>
 const outPath = path.join(__dirname, '..', 'dist', 'index.html');
 fs.writeFileSync(outPath, html);
 console.log('Built', outPath, html.length, 'bytes');
+
+fs.writeFileSync(path.join(__dirname,'..','local_host','SkyRally.html'),html);

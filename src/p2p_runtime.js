@@ -135,7 +135,7 @@ class HostMatch{
     }
     if(s.ball)this.ball={...s.ball};
     this.flight=s.flight?{...s.flight,origin:{...s.flight.origin},dest:{...s.flight.dest},contact:{...s.flight.contact}}:null;
-    if(this.phase==='between')this.delay=1.2;
+    this.votes=[!!s.votes?.[0],!!s.votes?.[1]]; if(this.phase==='between')this.delay=s.delay??1.2;
   }
   resetPoint(){
     this.phase='ready';this.ready=[false,false];this.inputs=[idleInput(),idleInput()];this.rally=0;this.flight=null;
@@ -146,6 +146,14 @@ class HostMatch{
   }
   suspend(){if(this.phase==='end')return;this.paused=true;this.resume=[false,false];this.inputs=[idleInput(),idleInput()];}
   command(i,m){
+    if (this.phase==='between' && this.score.includes(this.series.target) && !this.paused) {
+      if(m.type==='skip' && m.game===this.series.results.length){
+        this.votes[i]=true;
+        if(this.votes.every(Boolean))this.delay=0;
+        return true;
+      }
+      return false;
+    }
     if(this.paused){if(m.type==='resume'){this.resume[i]=true;if(this.resume.every(Boolean))this.paused=false;}return true;}
     if(m.type==='pause'&&this.phase!=='end'){this.suspend();return true;}
     if(this.phase==='end'&&m.type==='again'){this.ready[i]=true;if(this.ready.every(Boolean))Object.assign(this,new HostMatch(1-this.first,this.series));return true;}
@@ -200,8 +208,8 @@ class HostMatch{
     if(f.age>=f.duration){
       this.players.forEach(finishPoint);
       this.server=f.by;this.score[f.by]++;this.phase='between';
-      const over=recordSeries(this.series,this.score);
-      this.delay=over&&!completeSeries(this.series)?2.5:1.55;
+      recordSeries(this.series,this.score);
+      this.votes=[false,false]; this.delay=this.score.includes(this.series.target)?14:1.55;
       return;
     }
     for(let i=0;i<2;i++){
@@ -240,11 +248,11 @@ class HostMatch{
     return {
       type:'state',
       series:{target:this.series.target,bestOf:this.series.bestOf,wins:[...this.series.wins],results:this.series.results.map(x=>[...x])},
-      phase:this.phase,
+      phase:this.phase, delay:this.delay, votes:this.votes,
       players:this.players.map(p=>({
         s:p.s,stamina:r2(p.stamina??100),x:r2(p.x),z:r2(p.z),vx:r2(p.vx),vz:r2(p.vz),speed:r2(p.speed),step:r2(p.step),
         swing:r2(p.swing),smash:p.smash,side:p.side,lunge:r2(p.lunge||0),charge:r2(p.charge||0),smashCharge:r2(p.smashCharge||0),
-        contact:p.contact?{x:r2(p.contact.x),y:r2(p.contact.y),z:r2(p.contact.z)}:null
+        jumpT:p.airborne>0?1-p.airborne/.58:0, contact:p.contact?{x:r2(p.contact.x),y:r2(p.contact.y),z:r2(p.contact.z)}:null
       })),
       score:[...this.score],server:this.server,
       ball:{x:r2(this.ball.x),y:r2(this.ball.y),z:r2(this.ball.z)},
@@ -253,7 +261,7 @@ class HostMatch{
         dest:{x:r3(f.dest.x),y:r3(f.dest.y),z:r3(f.dest.z)},
         contact:{x:r3(f.contact.x),y:r3(f.contact.y),z:r3(f.contact.z)},
         k:f.k,g:r2(f.g),vx0:r3(f.vx0),vy0:r3(f.vy0),vz0:r3(f.vz0),
-        age:r3(f.age),power:r2(f.power??1),by:f.by,kind:f.kind,duration:r3(f.duration),hit:r3(f.hit)
+        age:r3(f.age),power:r2(f.power??1),sweet:f.sweet,by:f.by,kind:f.kind,duration:r3(f.duration),hit:r3(f.hit)
       }:null,
       rally:this.rally,best:this.best,shot:this.shot,paused:this.paused,
       ready:[...this.ready],resume:[...this.resume]
@@ -268,7 +276,7 @@ const ICE_SERVERS=[
   {urls:['stun:stun.chat.bilibili.com:3478','stun:stun.cloudflare.com:3478']},
   {urls:['stun:stun.l.google.com:19302']}
 ];
-const GAME_CMDS=new Set(['input','ready','pause','resume','again']);
+const GAME_CMDS=new Set(['input','ready','pause','resume','again','skip']);
 const REGION_LABELS={apac:'\u4E9A\u592A',wnam:'\u7F8E\u897F',oc:'\u5927\u6D0B\u6D32',weur:'\u6B27\u6D32',enam:'\u7F8E\u4E1C',eeur:'\u4E1C\u6B27',sam:'\u5357\u7F8E'};
 const PROBE_CACHE_KEY='SkyRally.bestRegion.v1';
 
@@ -284,10 +292,16 @@ function setBadge(label){
   if(el&&code)el.textContent='\u623F\u95F4 '+code+' \xB7 '+label;
 }
 function chSend(ch,obj){try{if(ch&&ch.readyState==='open')ch.send(JSON.stringify(obj));}catch{}}
+// A single low-rate feed serves all viewers and the authoritative replay recorder.
+let lastFeed=0;
+function broadcastFeed(snap,critical){
+  const now=performance.now();
+  if(critical||now-lastFeed>=48){lastFeed=now;wsSend?.('feed',{snapshot:snap});}
+}
 function pushHostState(reliable){
   if(!host||!active)return;
   const snap=host.snapshot();
-  snap.seq=++seqOut;
+  snap.seq=++seqOut;broadcastFeed(snap,reliable);
   onState&&onState(snap);
   // ALWAYS send critical serve/hit frames over fast UDP first (0ms HOL blocking!), with ctrl backup
   const raw=JSON.stringify(snap);
@@ -309,6 +323,7 @@ function stepHostDt(dt){
   // Host local UI updates every frame smoothly; network pushes at ~60Hz (15ms) or immediately on critical event
   const snap=host.snapshot();
   onState&&onState(snap);
+  broadcastFeed(snap,critical);
   if(critical||now-lastNetPush>=15){
     lastNetPush=now;
     snap.seq=++seqOut;

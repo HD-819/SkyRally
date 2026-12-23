@@ -1,3 +1,4 @@
+import {broadcast} from './broadcast.js'
 import {isTouch,touchInput} from './touch.js'
 import {lobby} from './lobby.js'
 import seriesRules from './series.cjs'
@@ -13,7 +14,7 @@ const r=new T.WebGLRenderer({antialias:true,alpha:false,powerPreference:"high-pe
 r.shadowMap.enabled=true
 r.shadowMap.type=T.PCFSoftShadowMap
 document.body.prepend(r.domElement)
-const scene=new T.Scene(), camera=new T.PerspectiveCamera(44,1,.06,145)
+const scene=new T.Scene(), camera=new T.PerspectiveCamera(44,1,.06,360)
 function fitFov(fov){
  const halfWidth=isTouch()&&camera.aspect<.8 ? .505 : .57
  return Math.max(fov,2*Math.atan(halfWidth/camera.aspect)*180/PI)
@@ -67,19 +68,32 @@ model.traverse(o=>{
  else if(/Mountains|Swifts|Birdie|Blossom/.test(n))o.material=free
  else o.material=/Cherry|Temple|Fallen/.test(n)?lit:matte
 })
+// Only clip foreground scenery, never the court, players or their shadows.
+// A low sideline camera sits outside the terrace rail and cherry trees.
+r.localClippingEnabled=true
+const foreground=new T.Plane(v(0,1,0),100)
+const trees=Array.from({length:6},(_,i)=>obj('Cherry'+i)).filter(Boolean).map(mesh=>({mesh,center:new T.Box3().setFromObject(mesh).getCenter(v())}))
+for(const name of ['Vermilion','Lanterns']){
+ const mesh=obj(name);if(!mesh)continue
+ mesh.material=mesh.material.clone();mesh.material.clippingPlanes=[foreground]
+}
 // Continue Blender's upper sky in tall and narrow viewports.
 const sky=obj('Sky')
 sky.frustumCulled=false
 sky.material.map.wrapT=T.ClampToEdgeWrapping
+sky.material.map.wrapS=T.MirroredRepeatWrapping
 sky.material.map.needsUpdate=true
 sky.material.onBeforeCompile=shader=>{
  shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`
   #include <begin_vertex>
-  float offsetY = position.y > 49.0 ? 72.0 : -18.0;
+  transformed.x *= 3.0;
+  vMapUv.x = (vMapUv.x - .5) * 3.0 + .5;
+  float offsetY = position.y > 49.0 ? 198.0 : -180.0;
   transformed.y += offsetY;
   vMapUv.y -= offsetY / 80.0;`)
  shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
   #include <map_fragment>
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.14,.08,.19), smoothstep(.75,1.04,vMapUv.y));
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.04,.05,.17), 1.0-smoothstep(-.04,.06,vMapUv.y));`)
 }
 scene.background=new T.Color(0x384378)
@@ -114,6 +128,11 @@ for(const s of [-1,1]){
  }
 }
 gleam(8.28,10.06,-69,27,27,.24,0xffad59)
+// The original backdrop was painted for one baseline. Turn the distant layers
+// together for reverse and sideline shots so the edge of the sky never enters view.
+const backdrop=new T.Group();scene.add(backdrop)
+const ridges=obj('Mountains')
+for(const layer of [sky,ridges,lights.at(-1)])backdrop.attach(layer)
 const h=obj('Halo'),spark=obj('Spark')
 h.visible=spark.visible=false
 function ring(color){
@@ -269,7 +288,7 @@ const axis=()=>[Number(held('ArrowRight','KeyD'))-Number(held('ArrowLeft','KeyA'
 let clock=0,state,paused=false,server,scoreA=0,scoreB=0,rally=0,best=0,flight,queued='',queuedCharge=0,chargingK=false,buffer=0,delay=0,feedback=0,kick=0,freeze=0,manual=0,won=false,ended=false
 const pad=touchInput({
  unlock,
- allowed:()=>!net?.showing&&!paused&&!ended&&(state==='play'||state==='ready'),
+ allowed:()=>!net?.watching&&!tv.active&&!net?.showing&&!paused&&!ended&&(state==='play'||state==='ready'),
  changed(code,released){
   if(code==='KeyK'&&state==='play'){
    chargingK=true;me.charge=0
@@ -376,7 +395,7 @@ function resultText(){
 function pointText(other){
  const gameOver=max(scoreA,scoreB)===series.target
  const label=gameOver&&series.bestOf===3?'赢下第 '+series.results.length+' 局':'得分'
- return (won?'你':other)+label+'　'+scoreA+' : '+scoreB
+ return (won?(net?.watching?myName:'你'):other)+label+'　'+scoreA+' : '+scoreB
 }
 function scoreboard(){
  $('soloRules').hidden=!!net?.active||state!=='ready'||scoreA+scoreB>0||series.results.length>0
@@ -402,6 +421,7 @@ function prepare(){
  scoreboard()
 }
 function restart(){
+ tv.reset()
  series=seriesRules.create(soloOptions)
  resetBotAI()
  for(const p of people)Object.assign(p,{stamina:100,rest:0,brake:0,lunge:0,lungeSlow:0})
@@ -410,6 +430,7 @@ function restart(){
  $('result').hidden=true;prepare()
 }
 function dialog(){
+ $('archive').hidden=!ended
  $('headline').textContent=ended?(won?'你赢了！':oppName+'获胜'):'比赛暂停'
  $('details').textContent=ended?resultText():(isTouch()?mobileHelp:'按住空格可辅助跑位和回球\n方向键或 WASD 移动，击球时左右瞄准\nJ 高远球　 长按 K 蓄力跳杀（松开起跳）　 L 吊球')+'\n'+formatName()
  if(!ended)$('details').append(document.createElement('br'),'真实挥拍时机判定（按键即挥拍，空拍会挥空） · 跳杀滞空锁定惯性 · 45% 以上满状态，低体/乳酸影响爆发与弹跳')
@@ -426,7 +447,8 @@ function point(winner,why){
  server=winner;won=winner===me
  if(won)scoreA++;else scoreB++
  const gameOver=seriesRules.record(series,[scoreA,scoreB])
- state='between';delay=gameOver&&!seriesRules.complete(series)?2.5:1.55;feedback=0
+ state='between';delay=gameOver ? .95 : 1.55;feedback=0
+ tv.capture(state,series,[scoreA,scoreB],rally,flight)
  scoreboard();$('timing').hidden=true;$('note').hidden=false
  $('note').textContent=pointText('电脑')
  $('note').style.color=won?'#fff5b5':'#fff'
@@ -485,6 +507,7 @@ function shoot(p,kind,serve=false,behind=false,override=null,charge=0,timingMul=
  burst(a,hard)
  play(hard?'power':'tap',hard?rand(.78,.88)*(1-.1*ch):p===me?rand(.96,1.08):rand(1.1,1.19),min(.95,(p===me?(hard?.78:.61):.42)*f.power))
  if(!serve)rally++
+ tv.hit();tv.capture(state,series,[scoreA,scoreB],rally,f)
  best=max(best,rally)
  scoreboard()
  if(!serve&&p===me){
@@ -538,7 +561,7 @@ function chooseSide(i){
 let myName='你',oppName='电脑',netRtt=0,predManual=0
 function applyNames(names){
  if(!Array.isArray(names)||names.length<2)return
- myName=names[index]||'你';oppName=names[1-index]||'对手'
+ myName=names[index]||(net?.watching?'球员 1':'你');oppName=names[1-index]||(net?.watching?'球员 2':'对手')
  if($('selfName'))$('selfName').textContent=myName
  if($('energySelf'))$('energySelf').textContent=myName
  $('energyOpponent').textContent=$('opponent').textContent=oppName
@@ -556,10 +579,10 @@ function initRooms(){
   options:roomOptions,
   unlock,
   onPing:showPing,
-  onNames:applyNames,
+  onNames:applyNames,onClip:tv.store,onAudience:tv.audience,
   stop(){clearControls();queued=''},
   begin(i,code,names){
-   chooseSide(i);restart()
+   chooseSide(i);restart();tv.watch(net.watching)
    $('online').textContent='房间 '+code
    $('role').textContent=i?'P1':'P2'
    applyNames(names||[i?'对手':'你',i?'你':'对手'])
@@ -568,11 +591,11 @@ function initRooms(){
   },
   close(joined){
    if(!joined)return
-   chooseSide(0);showPing(null)
+   tv.reset();tv.watch(false);chooseSide(0);showPing(null)
    myName='你';oppName='电脑'
    if($('selfName'))$('selfName').textContent='你'
    if($('energySelf'))$('energySelf').textContent='你'
-   $('online').textContent='双人联机'
+   $('online').textContent='联机 / 观战'
    $('energyOpponent').textContent=$('opponent').textContent='电脑';$('role').textContent='CPU'
 
    $('leaveMatch').hidden=true
@@ -581,26 +604,33 @@ function initRooms(){
    restart()
   },
   paired(){
-   previous=null;prevShot=-1;snap=null
+   tv.reconnect();previous=null;prevShot=-1;snap=null
    clearControls();feedback=0
    $('timing').hidden=true
   },
-  update:syncState
+  update:m=>net.watching?tv.queue(m):syncState(m)
  })
 }
 function orient(a){return v(a.x*sign,a.y||0,a.z*sign)}
 function onlineDialog(m){
+ $('archive').hidden=!ended
  const ready=ended?m.ready:m.resume
  const waiting=ready[index],other=ready[1-index]
  $('result').hidden=false
  $('headline').textContent=ended?(scoreA>scoreB?myName+' 赢了！':oppName+' 获胜'):'比赛暂停'
  $('details').textContent=(ended?resultText():formatName()+'\n'+(isTouch()?mobileHelp:'按住空格辅助接球，方向键移动\nJ 高远球　 K 扣杀　 L 吊球'))+'\n'+
   (waiting?'等待 '+oppName+' 确认…':other?(ended?oppName+' 想再来一局':oppName+' 已准备继续'):'双方确认后'+(ended?'重新开局':'继续比赛'))
+ if(net.watching)$('details').textContent=ended?resultText():'等待双方继续比赛'
  $('reset').hidden=true
  $('resume').disabled=waiting
  $('resume').textContent=waiting?'已确认':ended?(series.bestOf===3?'再来一场':'再来一局'):'继续比赛'
 }
 function syncState(m){
+ tv.sync(m)
+ if(net.watching){
+  const status=m.paused?'暂停':m.phase==='ready'?'等待发球':m.phase==='between'?'本分结束':m.rally+' 拍'
+  $('liveInfo').textContent=status+' · 最高 '+(m.peak||0)+' km/h'
+ }
  const mine=i=>i===index?me:bot
  const change=previous!==m.phase
  received=performance.now()
@@ -625,15 +655,16 @@ function syncState(m){
   if(change){clearControls();kick=0;feedback=0;$('timing').hidden=true}
   const waiting=m.ready[index]
   $('serve').disabled=waiting
-  $('serve').innerHTML=waiting?'已准备　·　等待 '+oppName:(server===me?'<b>空格</b>'+nextGameLabel()+'发高球 · <b>L</b>发小球':'<b>空格</b>'+nextGameLabel()+'准备接发')+(m.ready[1-index]?'　·　'+oppName+' 已就绪':'')
+  const safeName=oppName.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+  $('serve').innerHTML=waiting?'已准备　·　等待 '+safeName:(server===me?'<b>空格</b>'+nextGameLabel()+'发高球 · <b>L</b>发小球':'<b>空格</b>'+nextGameLabel()+'准备接发')+(m.ready[1-index]?'　·　'+safeName+' 已就绪':'')
  }
  if(state==='play'&&m.shot!==prevShot&&prevShot!==-1){
   const hard=flight.kind==='smash',home=flight.by===me
   kick=hard?.074*flight.power:.014
   burst(flight.origin,hard)
   play(hard?'power':'tap',home?1:1.14,(home?.61:.36)*flight.power)
-  if(home&&flight.kind!=='serve')info(({clear:'高远球',drop:'吊球',smash:'扣杀！',lunge:'飞身扑救！'})[flight.kind]||'',.47)
-  if(flight.kind==='serve')info(assistHint(),.95)
+  if(!net.watching&&home&&flight.kind!=='serve')info(({clear:'高远球',drop:'吊球',smash:'扣杀！',lunge:'飞身扑救！'})[flight.kind]||'',.47)
+  if(!net.watching&&flight.kind==='serve')info(assistHint(),.95)
  }
  $('note').hidden=m.phase!=='between'
  if(m.phase==='between'&&change){
@@ -659,11 +690,19 @@ function onlineFrame(dt,now){
  if(feedback<=0)$('timing').hidden=true
  const isHost=Boolean(window.__srP2P?.isHost)
  const age=isHost?0:clamp((now-received)/1000,0,.15)
- const halfRtt=isHost?0:clamp(netRtt/2000,0,.11)
+ const halfRtt=isHost||net.watching?0:clamp(netRtt/2000,0,.11)
  snap.players.forEach((a,i)=>{
   const p=i===index?me:bot
   const target=orient(a)
   const vx=a.vx*sign,vz=a.vz*sign
+  if(net.watching){
+   const next=tv.next(snap,now)
+   const b=next?.players[i]||a, u=next?.alpha||0
+   loc(p).lerp(target.lerp(orient(b),u),1-exp(-dt*58))
+   Object.assign(p,{vx,vz,side:a.side,smash:a.smash,contact:a.contact?orient(a.contact):null})
+   for(const k of ['speed','step','lunge','charge','smashCharge','swing','jumpT'])p[k]=mix(a[k]||0,b[k]||0,u)
+   return
+  }
   if(i===index&&state==='play'&&!paused){
    if(isHost){
     // Host runs authoritative simulation frame-locked in rAF: direct zero-rubberband sync!
@@ -696,17 +735,19 @@ function onlineFrame(dt,now){
  })
  if(state==='play'&&flight){
   // 球位补偿半程 RTT，使玩家看到的击球时机与服务端实时判定对齐
-  flight.age=min(flight.duration,snap.flight.age+age+halfRtt)
+  const next=net.watching&&tv.next(snap,now)
+  flight.age=next?mix(snap.flight.age,next.flight.age,next.alpha):min(flight.duration,snap.flight.age+age+halfRtt)
   const u=flight.age/flight.duration
   bird.position.copy(sample(flight,u))
   const up=sample(flight,u-.001).sub(bird.position).normalize()
   bird.quaternion.setFromUnitVectors(v(0,1,0),up);bird.rotateY(clock*24)
-  if(flight.by===bot&&flight.age>flight.hit-.19&&feedback<=0&&bird.position.y>.3)info('现在挥拍！',.1)
+  if(!net.watching&&flight.by===bot&&flight.age>flight.hit-.19&&feedback<=0&&bird.position.y>.3)info('现在挥拍！',.1)
  }else if(state==='ready'){
   bird.position.copy(servePos());bird.rotation.set(.42,0,.28)
  }else bird.position.copy(orient(snap.ball))
 }
 function sendKeys(tap=false,overrideStroke=null,charge=0,charging=chargingK){
+ if(net.watching||tv.active)return
  const [x,z]=axis()
  const stroke=overrideStroke||['KeyJ','KeyL','Space'].map(key=>held(key)&&swingKeys[key]).find(Boolean)||''
  net.send('input',{x,z,stroke,assist:held('Space'),tap,charge,charging:Boolean(charging)})
@@ -728,6 +769,16 @@ function prepareMatch(short=false){
 window.addEventListener('keydown',e=>{
  if(net.showing){
   if(e.code==='Escape'){e.preventDefault();net.leave()}
+  return
+ }
+ if(tv.active||net.watching){
+  if(e.repeat)return
+  if(e.code==='KeyM')mute()
+  if(tv.active&&['Space','Escape','Enter'].includes(e.code)){e.preventDefault();tv.skip()}
+  else if(net.watching&&!tv.active){
+   if(e.code==='KeyC')$('cameraMode').click()
+   if(e.code==='Escape')net.leave()
+  }
   return
  }
  if(!controls.includes(e.code)&&!['KeyM','Escape','Enter','KeyP'].includes(e.code))return
@@ -983,6 +1034,7 @@ function physics(dt){
   for(const p of people)move(p,0,0,0,dt)
   delay-=dt
   if(delay<=0){
+    if(tv.solo(series.results.length)){clearControls();return}
     if(seriesRules.complete(series)){ended=true;dialog();return}
     if(max(scoreA,scoreB)===series.target){
      scoreA=scoreB=0
@@ -1005,7 +1057,7 @@ function physics(dt){
 
 const downAxis=v(0,-1,0),upAxis=v(0,1,0)
 function reachPose(p){
- if(p.swing<=.08)return
+ if(p.swing<=.08||!p.contact)return
  let factor=clamp((p.swing-.08)/.62,0,1);factor=factor*factor*factor*(factor*(factor*6-15)+10)
  const shoulder=p.part('RArm'),elbow=p.part('RElbow')
  const world=o=>o.getWorldPosition(v())
@@ -1021,10 +1073,23 @@ function reachPose(p){
  aimArm(p.bat,p.contact.clone().sub(world(p.bat)),upAxis)
 }
 function effects(dt){
- for(const o of lights){o.quaternion.copy(camera.quaternion);o.rotateX(PI/2)}
+ const azimuth=Math.atan2(camera.position.x,camera.position.z)
+ backdrop.rotation.y=tv.active||net?.watching?azimuth-.25*sin(azimuth):0
+ ridges.scale.x=tv.active||net?.watching?1.85:1
+ if(tv.active||net?.watching){
+  foreground.normal.set(-camera.position.x,0,-camera.position.z).normalize()
+  foreground.constant=1.8
+ }else{foreground.normal.set(0,1,0);foreground.constant=100}
+ for(const {mesh,center} of trees)mesh.visible=foreground.distanceToPoint(center)>0
+ for(const o of lights){
+  o.visible=o.parent===backdrop||foreground.distanceToPoint(o.position)>0
+  o.quaternion.copy(camera.quaternion)
+  if(o.parent===backdrop)o.quaternion.premultiply(backdrop.quaternion.clone().invert())
+  o.rotateX(PI/2)
+ }
  const live=state==='play'
  const f=flight
- land.visible=inner.visible=live&&f.by===bot
+ land.visible=inner.visible=!net?.watching&&live&&f.by===bot
  if(land.visible){
    land.position.copy(f.contact);land.position.y=.034
    inner.position.copy(land.position);inner.position.y=.037
@@ -1049,12 +1114,13 @@ function effects(dt){
   o.position.addScaledVector(q.vel,dt);q.vel.y-=dt*2.3
   o.scale.set(.46,q.life*7,.46);o.material.opacity=min(1,q.life*6)
  }
- bird.scale.setScalar(live?1.46:1.26)
- glow.visible=live;glow.position.copy(bird.position)
+ bird.scale.setScalar(tv.active?1.65:live?1.46:1.26)
+ glow.visible=live||tv.active;glow.position.copy(bird.position)
  glow.quaternion.copy(camera.quaternion);glow.rotateX(PI/2);glow.scale.setScalar(.47)
  syncBall()
 }
 function track(dt){
+ if(net?.watching)return tv.liveCamera(dt)
  const pos=loc(me)
  const playing=state!=='ready'
  const a=1-exp(-dt*4.7)
@@ -1070,19 +1136,29 @@ function track(dt){
  camera.lookAt(playing?pos.x*.16:0,(playing?1.34:1.62)+up-portraitOffset,0)
  camera.rotateX(kick*.16*sin(clock*65));camera.rotateZ(kick*.069*cos(clock*47))
 }
+const tv=broadcast({camera,people,bird,pose,reachPose,play,burst,effects,wind,render:()=>r.render(scene,camera),net:()=>net})
 initRooms()
 let last=performance.now()
 function frame(now){
  const dt=clamp((now-last)/1000,0,.085);last=now
  requestAnimationFrame(frame)
- if(net.showing||paused||ended)return
+ if(net.showing)return
+ if(net.watching){tv.drain(now,syncState);if(!snap)return}
+ if(tv.active){
+  if(net.active&&!net.watching)window.__srP2P?.tickHost?.(dt)
+  if(tv.active)tv.draw(dt)
+  return
+ }
+ if(paused||ended)return
  if(freeze>0){freeze-=dt;return}
  let left=dt
  if(net.active)onlineFrame(dt,now)
  else {
-  while(left>0&&!ended){const step=min(left,1/120);physics(step);left-=step}
+  while(left>0&&!ended&&!tv.active){const step=min(left,1/120);physics(step);left-=step}
+  if(state==='play')tv.capture(state,series,[scoreA,scoreB],rally,flight)
   staminaHUD()
  }
+ if(tv.active)return
  for(const p of people){
   pose(p,clock+(p===me?0:1.6),state==='ready'&&server===p)
   reachPose(p)
