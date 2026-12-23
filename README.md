@@ -1,2 +1,47 @@
-# SkyRally
-Source Code of the Online Badminton Game Sky Rally
+# SkyRally (凌羽 · 云霞台)
+
+3D 浏览器羽毛球对战游戏源码（单机人机 / 云端低延迟联机 / 本地局域网房主服务器）。
+
+在线游玩：[https://skyrally.funcdle.win](https://skyrally.funcdle.win)
+
+## 目录结构
+
+- `build_src/` — 前端源码与构建脚本（Three.js 渲染、空气动力学物理引擎 `physics.cjs`、动作与 AI 系统 `play.js`、大厅与触控 `lobby.js` / `touch.js`、3D 模型与音效素材）
+- `src/` — Cloudflare Workers + Durable Objects 区域优选联机服务端（`worker.js`）与 WebRTC P2P 运行时（`p2p_runtime.js`）
+- `local_host/` — 零依赖 Node.js 局域网房主服务器（`server.cjs`、`启动房主服务器.cmd`、`关闭房主服务器.cmd`）
+- `dist/` — 构建产物（`index.html`、`SkyRally-LAN-Host-v7.zip`）
+- `wrangler.jsonc` — Cloudflare Workers 部署配置
+
+## 核心特性（v7）
+
+- **空气动力学物理引擎**：闭式指数空气阻力 + 重力弹道解算，支持高远球、吊球、扣杀末端减速、甜区加速下压、高发球与网前短发球。
+- **拟真动作与挥拍判定**：自然步态与下肢朝向、长按 `K` 满蓄力起跳扣杀（空中惯性锁定）、实时同步对手蓄力姿态与蓄力光环、时机挥拍判定与半场飞身扑救。
+- **体力与透支机制**：扣杀消耗 `30` 体力，飞身扑救消耗 `20` 体力（体力 `> 20` 触发），移动不耗体力，每分结束回满；透支状态（体力 `< 0`）下回球球速降至 `30%`。
+- **三级人机 AI**：标准 / 困难 / 极限（1-Ply Minimax + 习惯学习，支持蓄力暴扣绝杀）。
+- **多模式低延迟联机**：
+  - 云端自动优选边缘节点 + WebRTC P2P 自动升级直连；
+  - 局域网房主服务器（纯 Node.js 原生 RFC6455 WebSocket + `TCP_NODELAY`，0.5–2ms）。
+
+## 本地运行与部署
+
+### 局域网开服（无需安装依赖）
+
+```bash
+cd local_host
+node server.cjs --open
+```
+
+Windows 下可直接双击 `local_host/启动房主服务器.cmd`。
+
+### 构建前端
+
+```bash
+cd build_src
+node build.cjs
+```
+
+### 部署到 Cloudflare Workers
+
+```bash
+wrangler deploy
+```

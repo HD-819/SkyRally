@@ -1,0 +1,30 @@
+<section id="lobby" role="dialog" aria-modal="true" aria-labelledby="roomTitle" hidden>
+ <div class="courtCard">
+  <div class="netTop"><small>SKY RALLY　 /　 1 V 1</small><button id="exitRoom" aria-label="退出房间">×</button></div>
+  <h1 id="roomTitle">双人联机</h1>
+  <p id="roomHint"></p>
+  <form id="entry">
+   <strong>建房赛制</strong>
+   <div id="roomOptions" class="formats"></div>
+   <div id="netMode" class="formats"><div role="group" aria-label="联机模式"><button type="button" data-mode="auto" aria-pressed="true">云端自动优选</button><button type="button" data-mode="lan" aria-pressed="false">本地房主服务器 (LAN)</button></div></div>
+   <div id="lanPanel" hidden style="background:#0a142b9e;border:1px solid #50f8dd55;border-radius:.75em;padding:.75em .9em;margin:.45em 0 .65em;font-size:.86em;line-height:1.65;color:#d7e5f7">
+    <div style="margin-bottom:.45em"><strong style="color:#8bffe9">房主：</strong><a href="/SkyRally-LAN-Host-v7.zip" download="SkyRally-LAN-Host-v7.zip" style="color:#ffdf82;text-decoration:underline;font-weight:700">下载最新本地房主包 (SkyRally-LAN-Host-v7.zip)</a>，解压双击 <code>启动房主服务器.cmd</code> 即可在本机开服（自动清理旧进程，零依赖 1ms 局域网）。</div>
+    <div style="display:flex;gap:.45em;align-items:center"><input id="lanHostInput" placeholder="输入房主局域网地址 如 192.168.1.5:8787" style="flex:1;min-width:0;background:#101c34;border:1px solid #ffffff30;border-radius:.45em;color:#fff;padding:.45em .6em;font:600 .95em Consolas,monospace;user-select:text"><button type="button" id="lanGoBtn" style="padding:.45em .85em;border-radius:.45em;background:#50f8dd;color:#0e1c33;white-space:nowrap">直连房主</button></div>
+   </div>
+   <label for="playerName">你的名字</label>
+   <div class="digits nameBox"><input id="playerName" maxlength="12" autocomplete="nickname" placeholder="输入昵称（选填）" aria-label="玩家昵称"></div>
+   <label for="number">房间号</label>
+   <div class="digits"><input id="number" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="000000" aria-label="6 位房间号"><button type="button" id="random">随机</button></div>
+   <div id="roomError" role="alert"></div>
+   <button class="go" id="join" type="submit">进入房间</button>
+   <p id="guide"></p>
+  </form>
+  <div id="waiting" hidden>
+   <div id="roomCode"></div><p id="roomRules"></p>
+   <div class="players"><b id="selfReady">你已就位</b><span>VS</span><b id="away">等待对手</b></div>
+   <button class="go" id="copy">复制邀请链接</button>
+   <div id="link" tabindex="0"></div>
+  </div>
+  <button id="back">返回单人模式</button>
+ </div>
+</section>

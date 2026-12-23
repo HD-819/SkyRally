@@ -1,0 +1,39 @@
+#actions #online{width:auto;height:2.64em;display:flex;gap:.6em;padding:0 1.18em;background:linear-gradient(115deg,#12263ff2,#18283bed);color:#8bffe9;border-radius:1.5em;border-color:#6cefd980;box-shadow:0 .22em .8em #30183838;letter-spacing:.05em}
+#online:before,.players b:before{content:"";width:.51em;height:.51em;display:inline-block;border-radius:100%;background:#4bf3cd;box-shadow:0 0 .71em #4bf3cd77}
+#lobby{position:absolute;inset:0;display:grid;place-items:center;overflow:auto;background:#10193266;backdrop-filter:blur(6px);pointer-events:auto;padding:1em}
+.courtCard{font-size:clamp(15px,1.12vw,20px);background:radial-gradient(ellipse at 98% -55%,#25646a,transparent 68%),linear-gradient(136deg,#192d46fa,#1b1831fa);width:min(27em,92vw);border:1px solid #fffcf54d;border-radius:1.42em;box-shadow:0 1em 5em #10092860;padding:1.72em 2em 1.2em}
+.netTop,.digits,.players{display:flex;align-items:center;justify-content:space-between}
+.netTop small{font:italic 900 .86em Arial;color:#ffda78;letter-spacing:.18em}
+#exitRoom{font:1.7em Arial;border-radius:50%;background:#ffffff0f;width:1.3em;height:1.3em}
+.courtCard h1{font-size:1.95em;margin:.42em 0 .2em}
+.courtCard p,#details{white-space:pre-line}
+.courtCard p,#back,#link{font-size:.91em;font-weight:500;color:#c9d4e3;line-height:1.75}
+#roomHint{margin:.48em 0 1.35em}
+#entry label{font-size:.9em;color:#f0f7ff;letter-spacing:.1em}
+.digits{margin:.42em 0 .68em;background:#0a142b9e;border:1px solid #d0d8ea44;border-radius:.62em;padding:0 .65em 0 1em}
+.digits:focus-within{border-color:#50f8dd}
+#number{font:700 1.8em Consolas,monospace;letter-spacing:.28em;width:75%;background:none;color:white;border:none;outline:none;padding:.48em 0;user-select:text;caret-color:#50f8dd}
+#playerName{font:700 1.08em "Microsoft YaHei UI",sans-serif;width:100%;background:none;color:white;border:none;outline:none;padding:.62em 0;user-select:text;caret-color:#50f8dd}
+#ping{display:inline-flex;align-items:center;gap:.35em;height:2.4em;padding:0 .85em;border-radius:1.4em;background:#122138e0;border:1px solid #ffffff2e;font:700 .86em Consolas,monospace;color:#58f6c4;letter-spacing:.02em;white-space:nowrap}
+#ping::before{content:"";width:.48em;height:.48em;border-radius:50%;background:currentColor;box-shadow:0 0 .5em currentColor}
+#ping[data-level=mid]{color:#ffd567}
+#ping[data-level=high]{color:#ff735e}
+#random{color:#76f8e2;white-space:nowrap}
+#roomError{color:#ffb5a4;font-size:.86em;line-height:1.6;margin:.5em 0;min-height:1.6em}
+.go{width:100%;border-radius:.57em;background:linear-gradient(105deg,#ffea9b,#ffbf51);color:#152039;padding:.95em;letter-spacing:.12em}
+button:disabled{opacity:.63;cursor:default}
+button:focus-visible{outline:2px solid #50f8dd;outline-offset:3px}
+#guide{font-size:.81em;color:#a5b6d2;margin:1.15em 0 .25em}
+#back{display:block;width:100%;margin-top:.8em;padding:.55em}
+#roomCode{text-align:center;font:700 2.95em Consolas,monospace;color:#b2fff1;letter-spacing:.24em;padding-left:.24em}
+.players{background:#0b15274d;padding:1.06em 1.38em;border-radius:.55em;margin:1.45em 0;gap:.62em;font-size:.9em}
+.players span{font:italic 800 1em Arial;color:#98a5be}
+.players b:before{margin-right:.54em}
+.players #away:before{background:#ffcc71;box-shadow:0 0 .71em #ffcc7177}
+#link{user-select:all;overflow-wrap:anywhere;text-align:center;margin:1em 0 .1em;font:500 .9em/1.6 Consolas,monospace}
+#leaveMatch{background:#ffffff12;color:white}
+#serve:disabled{opacity:1;background:#182740ed;color:#fff}
+#hud.second .row:first-child{--c:#ff8063}
+#hud.second .row:nth-child(2){--c:#50f8dd}
+@media(max-width:950px){#actions span{display:none}}
+@media(max-width:690px){#title{display:none}#score{font-size:.8em}#actions{font-size:.83em}#actions #online{padding:0 .7em}}
