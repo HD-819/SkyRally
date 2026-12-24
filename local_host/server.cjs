@@ -1,3 +1,4 @@
+const lanCode=require('./lan-code.cjs');
 const booth=require('./booth.cjs');
 // SkyRally Local LAN Host Server (Zero Dependencies, Raw TCP_NODELAY RFC6455 WebSocket)
 // Double-click 启动房主服务器.cmd or run: node server.cjs [--open]
@@ -8,7 +9,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const net = require('node:net');
 
-const PORT = Number(process.env.PORT || 8787);
+const PORT = Number(process.env.PORT || lanCode.port);
 const HTML_FILE = path.join(__dirname, 'SkyRally.html');
 const PIPE = process.platform === 'win32' ? '\\\\.\\pipe\\SkyRally-LAN-' + PORT : null;
 
@@ -21,7 +22,9 @@ if (PIPE && process.argv.includes('--stop')) {
 
 function getLanIPs() {
   const ips = [];
-  for (const list of Object.values(os.networkInterfaces())) {
+  const score=name=>/virtual|ethernet \(|vethernet|vmware|vpn|docker|wsl|tun|loopback/i.test(name)?1:0;
+  const adapters=Object.entries(os.networkInterfaces()).sort(([a],[b])=>score(a)-score(b));
+  for (const [,list] of adapters) {
     for (const i of list || []) {
       if (i.family === 'IPv4' && !i.internal && /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(i.address)) ips.push(i.address);
     }
@@ -31,6 +34,10 @@ function getLanIPs() {
 
 // ===================== Pure-Node RFC6455 WebSocket (Zero Deps, TCP_NODELAY) =====================
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+const lanIPs=getLanIPs();
+const codes=lanIPs.map(lanCode.encode);
+const defaultCode=codes[0];
+const hostURL=`http://127.0.0.1:${PORT}/#${defaultCode?'host='+defaultCode:'online'}`;
 class FastSocket {
   constructor(socket) {
     this.socket = socket;
@@ -453,7 +460,10 @@ server.on('upgrade', (req, socket) => {
     if (!ws.room) {
       if (m.type !== 'join') return;
       const code = String(m.code || '');
-      if (!/^\d{6}$/.test(code)) return fail('请输入 6 位房间号');
+      const direct=m.direct===true;
+      if(direct){
+        if(!codes.includes(code))return fail('号码不匹配，请核对房主显示的号码');
+      }else if(!/^\d{6}$/.test(code))return fail('请输入 6 位房间号');
       let r = rooms.get(code);
       if(m.watch===true){
         if(!r)return fail('房间不存在，请检查房间号');
@@ -461,6 +471,7 @@ server.on('upgrade', (req, socket) => {
         return booth(r).join(ws,fail);
       }
       if (!r) {
+        if(direct&&!socket.remoteAddress?.startsWith('127.'))return fail('房主尚未进入房间，请稍后再试');
         if (m.token) return fail('原房间已关闭，请重新加入');
         r = { code, seats: [null, null], game: new Match(0, { target: m.target, bestOf: m.bestOf }) };
         rooms.set(code, r);
@@ -474,7 +485,7 @@ server.on('upgrade', (req, socket) => {
       if (typeof m.name === 'string' && m.name.trim()) seat.name = m.name.replace(/[\r\n\t<>]/g, '').trim().slice(0, 12);
       seat.ws = ws; seat.expires = 0; r.seats[i] = seat;
       ws.room = r; ws.seatIdx = i;
-      const ip = getLanIPs()[0];
+      const ip = direct ? lanIPs[codes.indexOf(code)] : lanIPs[0];
       const names = r.seats.map((s) => (s && s.name) || '');
       send(ws, {
         type: 'joined', target: r.game.series.target, bestOf: r.game.series.bestOf,
@@ -529,7 +540,7 @@ setInterval(() => {
 
 server.on('error', (err) => {
   if (err.code === 'EADDRINUSE') {
-    console.error('[错误] 端口 ' + PORT + ' 仍被旧进程占用！请先运行 关闭房主服务器.cmd 或在任务管理器结束旧的 node.exe 后重试。');
+    console.error('[错误] 端口 ' + PORT + ' 仍被旧进程占用！请检查是否已开服，或使用关闭房主服务器.cmd 后重试。');
     process.exitCode = 1;
     return;
   }
@@ -538,12 +549,13 @@ server.on('error', (err) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  const ips = getLanIPs();
-  console.log('===============================================');
-  console.log('  SkyRally 本地房主服务器 v2.0 已启动 (0.5-2ms LAN · 最新本体)');
-  console.log('  房主本机打开:  http://127.0.0.1:' + PORT + '/?v=2.0#online');
-  for (const ip of ips) console.log('  局域网联机地址: http://' + ip + ':' + PORT + '/?v=2.0#online');
-  console.log('===============================================');
+  console.log('\n  Sky Rally 2.0  /  局域网直连\n');
+  if(lanIPs.length&&PORT===lanCode.port){
+    console.log(`  联机号码： ${defaultCode}\n`);
+    console.log('  同一 Wi-Fi 下，好友打开新版游戏，输入上面的号码即可。');
+    console.log(`  手机也可打开：http://${lanIPs[0]}:${PORT}/#room=${defaultCode}`);
+  }else console.log('  号码直连需要连接局域网并使用默认端口 8788。');
+  console.log(`  房主页面：${hostURL}\n  比赛期间请保持本窗口运行。\n`);
   if (PIPE) {
     const ctrl = net.createServer((s) => {
       s.once('data', (b) => {
@@ -557,6 +569,6 @@ server.listen(PORT, '0.0.0.0', () => {
     ctrl.listen(PIPE);
   }
   if (process.argv.includes('--open') && process.platform === 'win32') {
-    require('node:child_process').spawn('rundll32.exe', ['url.dll,FileProtocolHandler', `http://127.0.0.1:${PORT}/?v=2.0#online`], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
+    require('node:child_process').spawn(path.join(process.env.SystemRoot||'C:\\Windows','System32','rundll32.exe'), ['url.dll,FileProtocolHandler', hostURL], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
   }
 });

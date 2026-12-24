@@ -68,3 +68,14 @@ test('A long diving save beats an easy final ace and retains its landing',()=>{
   assert.ok(clip.frames.at(-1).b[1]<.1);assert.ok(clip.peak>0);assert.ok(clip.lens[1]<1);
   assert.ok(clip.frames.every((f,i,all)=>!i||f.at>all[i-1].at));
 });
+
+const lanCode=require('../local_host/lan-code.cjs');
+test('LAN numbers round-trip across private IPv4 ranges and exclude public destinations',()=>{
+  for(const prefix of ['192.168',...Array.from({length:256},(_,i)=>`10.${i}`),...Array.from({length:16},(_,i)=>`172.${i+16}`)]){
+    for(const suffix of ['0.1','17.75','255.254']){
+      const ip=`${prefix}.${suffix}`,code=lanCode.encode(ip);
+      assert.match(code,/^(?:\d{6}|\d{8})$/);assert.equal(lanCode.decode(code),ip);
+    }
+  }
+  for(const code of ['000000','999999','99999999','12','localhost','192.168.0.1','10000001'])assert.equal(lanCode.decode(code),null);
+});

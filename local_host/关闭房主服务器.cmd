@@ -1,7 +1,13 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-node server.cjs --stop
-for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":8787 " ^| findstr "LISTENING"') do taskkill /F /PID %%a >nul 2>nul
-echo [SkyRally] LAN host server stopped.
-pause
+set "PORT=8788"
+set "NODE=node"
+if exist "%~dp0node.exe" set "NODE=%~dp0node.exe"
+"%NODE%" --version >nul 2>nul
+if errorlevel 1 (
+  echo 请先安装 Node.js，或把 node.exe 放在本目录。
+  pause
+  exit /b 1
+)
+"%NODE%" server.cjs --stop
